@@ -8,6 +8,7 @@ no warnings 'uninitialized';
 require './bsdfdisk-lib.pl';
 our ( %in, %text, $module_name );
 &ReadParse();
+begin_disk_write();
 &error_setup( $text{'npart_err'} );
 
 # Get the disk
@@ -35,7 +36,8 @@ $clash && &error( &text( 'npart_eclash', $in{'letter'} ) );
 $part->{'letter'} = $in{'letter'};
 
 # Start and end blocks
-$in{'start'} =~ /^\d+$/ || &error( $text{'nslice_estart'} );
+$in{'start'} =~ /\A[0-9]+\z/ || &error( $text{'nslice_estart'} );
+$in{'end'} = creation_end(\%in,$disk->{'sectorsize'},partition_free_ranges($slice));
 $in{'end'}   =~ /^\d+$/ || &error( $text{'nslice_eend'} );
 $in{'start'} < $in{'end'} || &error( $text{'npart_erange'} );
 $part->{'startblock'} = $in{'start'};
@@ -54,6 +56,7 @@ print &text( 'npart_creating', $in{'letter'},
 
 # Actually create the partition inside the slice (initialize BSD label if needed)
 my $err = &create_partition( $disk, $slice, $part );
+end_disk_write();
 if ($err) {
     print &text( 'npart_failed', &html_escape($err) ), "<p>\n";
 }

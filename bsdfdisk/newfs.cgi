@@ -8,6 +8,7 @@ no warnings 'uninitialized';
 require './bsdfdisk-lib.pl';
 our ( %in, %text, $module_name );
 &ReadParse();
+begin_disk_write();
 &error_setup( $text{'newfs_err'} );
 
 # Get the disk and slice
@@ -33,14 +34,13 @@ else {
 }
 
 # Safety checks: do not run newfs on boot partitions or in-use devices
-if ( is_boot_partition($object) ) {
-    &error( $in{'part'} ne '' ? $text{'part_eboot'} : $text{'slice_eboot'} );
-}
-my @st_obj  = &fdisk::device_status( $object->{'device'} );
-my $use_obj = &fdisk::device_status_link(@st_obj);
-if ( @st_obj && $st_obj[2] ) {
-    &error( &text( 'part_esave', &html_escape($use_obj) ) );
-}
+my $type_error = ufs_target_error($disk, $object);
+error($type_error) if $type_error;
+my $guard = partition_write_error($disk, $slice, $part);
+error($guard) if $guard;
+error($text{'write_busy'}) if !$part && $slice->{'scheme'};
+error($text{'write_changed'}) unless $in{'identity'} eq partition_identity($slice, $part);
+error($text{device_confirm_error}) unless ($in{confirm_device} // '') eq $object->{device};
 
 # Validate inputs
 my $newfs = {};
@@ -49,12 +49,13 @@ $in{'free_def'}
   || &error( $text{'newfs_efree'} );
 $newfs->{'free'} = $in{'free_def'} ? undef : $in{'free'};
 $newfs->{'trim'} = $in{'trim'};
-$in{'label_def'}
-  || length( $in{'label'} ) > 0
-  || &error( $text{'newfs_elabel'} );
+if (!$in{label_def} || length($in{label} // '')) {
+    my $invalid = label_input_error('UFS', $in{label});
+    error($invalid) if $invalid;
+}
 $newfs->{'label'} = $in{'label_def'} ? undef : $in{'label'};
 
-&ui_print_unbuffered_header( $object->{'desc'}, $text{'newfs_title'}, "" );
+&ui_print_unbuffered_header( $object->{'desc'}, $text{'part_newfs'}, "" );
 
 # Do the creation
 print &text(
@@ -65,51 +66,32 @@ print "<pre>\n";
 my $cmd = &get_create_filesystem_command( $disk, $slice, $part, $newfs );
 &additional_log( 'exec', undef, $cmd );
 my $out = &backquote_command( $cmd . " 2>&1" );
+my $rc = $? || !defined $out;
 foreach my $line ( split( /\n/, $out ) ) {
     $line =~ s/[^\x09\x0A\x0D\x20-\x7E]//g;
     print &html_escape($line) . "\n";
 }
 print "</pre>";
-my $rc = $? >> 8;
 if ($rc) {
-    print $text{'newfs_failed'}, "<p>\n";
+    print text('newfs_failed',html_escape($cmd)), "<p>\n";
 }
 else {
-    print $text{'newfs_done'}, "<p>\n";
+    # newfs -L labels the filesystem. Preserve the separate GPT label.
+    my $fs = filesystem_signature($object->{'device'});
+    my $verified = ($fs // '') eq 'ufs';
+    print $verified ? $text{'newfs_done'} : $text{'ufs_unverified'}, "<p>\n";
+    print html_escape($text{'fs_detected'}), " <strong>",
+        html_escape($fs ? uc($fs) : $text{'fs_unknown'}), "</strong><p>\n";
+    if ($verified && $object->{type} eq 'freebsd-ufs') {
+        my $args = 'device='.urlize($disk->{device}).'&amp;slice='.urlize($slice->{number});
+        my $url = $part ? "edit_part.cgi?$args&amp;part=".urlize($part->{letter}) : "edit_slice.cgi?$args";
+        print "<a href='$url#ufs-management'>",html_escape($text{ufs_manage}),"</a>\n";
+    }
     &webmin_log( "newfs", $in{'part'} ne '' ? "part" : "object",
-        $object->{'device'}, $object );
-
-    # Verify filesystem signature if possible
-    if ( has_command('fstyp') ) {
-        my $fstyp_out = &backquote_command(
-            "fstyp " . quote_path( $object->{'device'} ) . " 2>&1" );
-        $fstyp_out =~ s/[\r\n]+$//;
-        if ($fstyp_out) {
-            print "<pre>\n";
-            print &html_escape($fstyp_out) . "\n";
-            print "</pre>\n";
-        }
-        else {
-            print
-"<b>Warning:</b> fstyp did not detect a filesystem on this device.<p>\n";
-        }
-    }
-
-# If a label was provided, set the partition label (GPT slice or BSD sub-partition)
-    if ( !$in{'label_def'} && defined $in{'label'} && length $in{'label'} ) {
-        my $errlbl = set_partition_label(
-            disk  => $disk,
-            slice => $slice,
-            part  => ( $in{'part'} ne '' ? $part : undef ),
-            label => $in{'label'}
-        );
-        if ($errlbl) {
-            print "Warning: failed to set partition label: \n"
-              . &html_escape($errlbl) . "\n";
-        }
-    }
+        $object->{'device'}, { %$object, filesystem => 'ufs', verified => $verified ? 1 : 0 } );
 }
 
+end_disk_write();
 if ( $in{'part'} ne '' ) {
     my $url_device = &urlize( $in{'device'} );
     my $url_slice  = &urlize( $in{'slice'} );

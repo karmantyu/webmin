@@ -8,6 +8,7 @@ no warnings 'uninitialized';
 require './bsdfdisk-lib.pl';
 our ( %in, %text, $module_name );
 &ReadParse();
+begin_disk_write() if $in{'confirm'};
 
 # Get the disk and slice
 my @disks = &list_disks_partitions();
@@ -23,14 +24,20 @@ my ($slice) = grep { int($_->{'number'}) == $in_slice_num } @{ $disk->{'slices'}
 $slice || &error( $text{'slice_egone'} );
 my ($part) = grep { $_->{'letter'} eq $in{'part'} } @{ $slice->{'parts'} };
 $part || &error( $text{'part_egone'} );
+error($text{delete_path_error}) if $in{confirm}
+    && (!length($part->{device} // '') || ($in{confirm_device} // '') ne $part->{device});
 
+my $guard = $in{'confirm'} ? undef : partition_write_error($disk, $slice, $part);
+error($guard) if $guard;
+my $identity = partition_identity($slice, $part);
 &ui_print_header( $part->{'desc'}, $text{'dpart_title'}, "" );
 
 if ( $in{'confirm'} ) {
 
     # Delete it
-    print &text( 'dpart_deleting', &html_escape( $part->{'desc'} ) ), "<p>\n";
-    my $err = &delete_partition( $disk, $slice, $part );
+    print &text( 'dpart_deleting', &html_escape( $part->{'device'} ) ), "<p>\n";
+    my $err = &delete_partition( $disk, $slice, $part, $in{'identity'} // '' );
+    end_disk_write();
     if ($err) {
         print &text( 'dpart_failed', &html_escape($err) ), "<p>\n";
     }
@@ -43,7 +50,8 @@ else {
     # Ask first
     my @st  = &fdisk::device_status( $part->{'device'} );
     my $use = &fdisk::device_status_link(@st); # returns safe HTML link(s); ensure upstream sanitization
-    print &ui_confirmation_form(
+    print ui_alert_box($text{'backup_destructive'}, 'warning'), table_backup_offer($disk);
+    print danger_controls(ui_confirmation_form(
         "delete_part.cgi",
         &text(
             'dpart_rusure',
@@ -52,13 +60,13 @@ else {
         [
             [ "device", $in{'device'} ],
             [ "slice",  $in{'slice'} ],
-            [ "part",   $in{'part'} ]
+            [ "part",   $in{'part'} ], [ 'identity', $identity ]
         ],
         # Use partition-specific confirmation text key if available
         [ [ "confirm", $text{'dpart_confirm'} || $text{'dslice_confirm'} ] ],
-        undef,
+        confirm_device_field($part->{device}),
         $use ? &text( 'dpart_warn', $use ) : undef
-    );
+    ));
 }
 
 my $url_device = &urlize( $in{'device'} );

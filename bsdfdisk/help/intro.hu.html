@@ -1,0 +1,26 @@
+<header>Helyi lemezek partíciói</header>
+
+<p>A partíciós tábla megtekintéséhez válasszon lemezt. Módosítás előtt
+ellenőrizze az eszköz nevét, típusát, méretét és azonosítóját.</p>
+
+<dl>
+<dt><b>Lemezkiosztás</b></dt>
+<dd>Az ábra alaphelyzetben felnagyítja a kis területeket. A gombbal
+méretarányos nézetre válthat. A részletekhez kattintson a partícióra.
+A szabad területek között igazítási hézagok is lehetnek.</dd>
+<dt><b>Szeletek és partíciók</b></dt>
+<dd>GPT-lemezen a szelet egy partíció. Az MBR-szeleteken belül BSD-partíciók
+is lehetnek. A partíciótípus kiválasztása önmagában nem formázza a területet.
+Újrafelhasználás előtt ellenőrizze a felismert fájlrendszert.</dd>
+<dt><b>ZFS</b></dt>
+<dd>A partíció mérete és a pool kapacitása eltérhet. A partíció növelése
+után ellenőrizze a pool méretét is. Az aktív pooltagot a modul védi
+a törléstől. Az exportálás az egész poolt leválasztja, a partíció
+megmarad. A törléshez külön megerősítés szükséges.</dd>
+</dl>
+
+<p><b>Módosítás előtt mentse az adatait.</b> A partíciós tábla mentése
+a lemezkiosztást rögzíti. A felülírt fájlok és ZFS-adatok ebből nem
+állíthatók helyre.</p>
+
+<footer>

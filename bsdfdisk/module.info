@@ -1,5 +1,8 @@
 desc=Partitions on Local Disks
+desc_hu=Helyi lemezek partÃ­ciÃ³i
 os_support=freebsd
 category=hardware
-depends=mount fdisk
+depends=mount fdisk 2.620
 longdesc=Create and edit paritions on local SCSI and IDE disks on FreeBSD.
+longdesc_hu=Helyi lemezek partÃ­ciÃ³inak lÃ©trehozÃ¡sa Ã©s szerkesztÃ©se FreeBSD rendszeren.
+version=2.690

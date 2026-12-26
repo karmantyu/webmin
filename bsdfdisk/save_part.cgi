@@ -8,6 +8,7 @@ no warnings 'uninitialized';
 require './bsdfdisk-lib.pl';
 our ( %in, %text, $module_name );
 &ReadParse();
+begin_disk_write();
 &error_setup( $text{'part_err'} );
 
 # Get the disk and slice
@@ -34,8 +35,10 @@ if ( @st && $st[2] ) {
 # Make the change
 $in{'type'} =~ /^[a-zA-Z0-9._-]+$/
   or &error( $text{'part_etype'} || 'Invalid partition type' );
+my $original = { %$part };
 $part->{'type'} = $in{'type'};
-my $err = &save_partition( $disk, $slice, $part );
+my $err = &save_partition( $disk, $slice, $part, $original );
+end_disk_write();
 &error( &html_escape($err) ) if ($err);
 
 &webmin_log( "modify", "part", $part->{'device'}, $part );

@@ -9,6 +9,7 @@ require './bsdfdisk-lib.pl';
 our ( %in, %text, $module_name );
 &ReadParse();
 &error_setup( $text{'newfs_zvol_err'} );
+begin_disk_write('datasets');
 
 # Validate input parameters to prevent command injection
 $in{'device'} =~ /^[a-zA-Z0-9_\/.-]+$/ or &error("Invalid device name");
@@ -38,6 +39,7 @@ else {
 my $zdev = get_zfs_device_info($object);
 $zdev || &error( $text{'newfs_zfs_notinpool'} );
 my $parent = $zdev->{'pool'};
+verify_create_pool($parent,\%in);
 
 # Validate zvol name and size
 my $name = $in{'zvol'};
@@ -81,11 +83,7 @@ if ( defined $refres ) {
     }
 }
 
-&ui_print_unbuffered_header( $object->{'desc'}, $text{'newfs_zvol_title'}, "" );
-
-print &text( 'newfs_zvol_creating', "<tt>" . &html_escape($dataset) . "</tt>" ),
-  "<br>\n";
-print "<pre>\n";
+my $url = zfs_form_url($disk, $slice, $part, 'zvol');
 my $cmd =
     "zfs create "
   . ( $sparse ? "-s " : "" ) . "-V "
@@ -93,36 +91,10 @@ my $cmd =
   . join( " ", @opts ) . " "
   . &quote_path($dataset);
 &additional_log( 'exec', undef, $cmd );
-my $fh;
-&open_execute_command( $fh, $cmd, 2 );
-
-if ($fh) {
-    while (<$fh>) { print &html_escape($_); }
-    close($fh);
-}
-print "</pre>";
-if ($?) {
-    print $text{'newfs_zvol_failed'}, "<p>\n";
-}
-else {
-    print $text{'newfs_zvol_done'}, "<p>\n";
+my $err = disk_write_command($cmd);
+unless (defined $err) {
     &webmin_log( "zfs-create", "zvol", $dataset,
         { parent => $parent, volsize => $size } );
 }
-
-if ( $in{'part'} ne '' ) {
-    my $url_device = &urlize( $in{'device'} );
-    my $url_slice  = &urlize( $in{'slice'} );
-    my $url_part   = &urlize( $in{'part'} );
-    &ui_print_footer(
-        "edit_part.cgi?device=$url_device&slice=$url_slice&part=$url_part",
-        $text{'part_return'}
-    );
-}
-else {
-    my $url_device = &urlize( $in{'device'} );
-    my $url_slice  = &urlize( $in{'slice'} );
-    &ui_print_footer(
-        "edit_slice.cgi?device=$url_device&slice=$url_slice",
-        $text{'slice_return'} );
-}
+end_disk_write();
+zfs_create_result($url, $text{'newfs_zvol_title'}, $text{'newfs_zvol_err'}, $err);

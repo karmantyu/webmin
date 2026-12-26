@@ -8,6 +8,7 @@ no warnings 'uninitialized';
 require './bsdfdisk-lib.pl';
 our ( %in, %text, $module_name );
 &ReadParse();
+begin_disk_write();
 &error_setup( $text{'slice_err'} );
 
 # Get the disk and slice
@@ -26,31 +27,13 @@ my $oldslice = {%$slice};
 $in{'type'} =~ /^[a-zA-Z0-9._-]+$/
   or &error( $text{'nslice_etype'} || 'Invalid slice type' );
 $slice->{'type'}   = $in{'type'};
-$slice->{'active'} = $in{'active'} if ( defined $in{'active'} );
-
-# Apply active flag for MBR disks via gpart set/unset when it changed
-my $base = $disk->{'device'};
-$base =~ s{^/dev/}{};
-my $ds = get_disk_structure($base);
-if ( is_using_gpart() && $ds && $ds->{'scheme'} && $ds->{'scheme'} !~ /GPT/i ) {
-    my $idx = _safe_uint( slice_number($slice) );
-    &error( $text{'slice_egone'} ) unless defined $idx;
-    if (   defined $oldslice->{'active'}
-        && defined $slice->{'active'}
-        && $oldslice->{'active'} != $slice->{'active'} )
-    {
-        my $cmd =
-          $slice->{'active'}
-          ? "gpart set -a active -i $idx " . quote_path($base)
-          : "gpart unset -a active -i $idx " . quote_path($base);
-        my $out = backquote_command("$cmd 2>&1");
-        if ( $? != 0 ) {
-            &error( "Failed to change active flag: " . &html_escape($out) );
-        }
-    }
+if (defined $in{'active'} && ($disk->{'scheme'} || '') eq 'MBR') {
+    $in{'active'} =~ /\A[01]\z/ or error($text{'nslice_etype'});
+    $slice->{'active'} = $in{'active'};
 }
 
 my $err = &modify_slice( $disk, $oldslice, $slice );
+end_disk_write();
 &error( &html_escape($err) ) if ($err);
 
 &webmin_log( "modify", "slice", $slice->{'device'}, $slice );

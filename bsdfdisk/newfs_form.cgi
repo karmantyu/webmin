@@ -8,6 +8,8 @@ no warnings 'uninitialized';
 require './bsdfdisk-lib.pl';
 our ( %in, %text, $module_name );
 &ReadParse();
+our $bsdfdisk_reads;
+local $bsdfdisk_reads = {};
 
 # Get the disk and slice
 # Validate input parameters to prevent command injection
@@ -42,6 +44,12 @@ if ($zdev) {
 
     # Parent pool summary (best effort)
     my $parent   = $zdev->{'pool'};
+    my $manage = sub {
+        my $name = shift;
+        my $url = "dataset.cgi?device=$url_device&slice=$url_slice&dataset=".urlize($name);
+        $url .= "&part=$url_part" if $url_part;
+        return '<a href="'.html_escape($url).'">'.$text{ds_manage}.'</a>';
+    };
     my $parent_q = quote_path($parent);
     my $zlist    = &backquote_command(
         "zfs list -H -o name,used,avail,refer,mountpoint $parent_q 2>/dev/null"
@@ -79,14 +87,14 @@ if ($zdev) {
                 [
                     $text{'newfs_zfs_fs'},    $text{'newfs_zfs_used'},
                     $text{'newfs_zfs_avail'}, $text{'newfs_zfs_refer'},
-                    $text{'newfs_zfs_mount'}
+                    $text{'newfs_zfs_mount'}, $text{ds_actions}
                 ]
             );
             foreach my $ln (@lines) {
                 my @cols = split( /\t/, $ln );
                 next unless @cols >= 5;
                 print ui_columns_row(
-                    [ map { html_escape($_) } @cols[ 0 .. 4 ] ] );
+                    [ (map { html_escape($_) } @cols[ 0 .. 4 ]), $manage->($cols[0]) ] );
             }
             print ui_columns_end();
             print "<br/>\n";
@@ -108,20 +116,29 @@ if ($zdev) {
                 [
                     $text{'newfs_zvol_vol'},  $text{'newfs_zfs_used'},
                     $text{'newfs_zfs_avail'}, $text{'newfs_zfs_refer'},
-                    $text{'newfs_zvol_volsize'}
+                    $text{'newfs_zvol_volsize'}, $text{ds_actions}
                 ]
             );
             foreach my $ln (@lines) {
                 my @cols = split( /\t/, $ln );
                 next unless @cols >= 5;
                 print ui_columns_row(
-                    [ map { html_escape($_) } @cols[ 0 .. 4 ] ] );
+                    [ (map { html_escape($_) } @cols[ 0 .. 4 ]), $manage->($cols[0]) ] );
             }
             print ui_columns_end();
             print "<br/>\n";
         }
     }
 
+    my $can_create = disk_access('datasets');
+    my $guid = $can_create ? writable_pool_guid($parent) : undef;
+    if (!$guid) {
+        print ui_alert_box($can_create ? $text{pool_changed} : $text{disk_denied},'warning');
+        ui_print_footer($url_part
+            ? ("edit_part.cgi?device=$url_device&slice=$url_slice&part=$url_part",$text{part_return})
+            : ("edit_slice.cgi?device=$url_device&slice=$url_slice",$text{slice_return}));
+        exit;
+    }
     my %fs_descriptions = (
         'recordsize' => {
             '128K' => '128K (General/Default)',
@@ -212,6 +229,7 @@ if ($zdev) {
     print &ui_hidden( "slice",  $in{'slice'} );
     print &ui_hidden( "part",   $in{'part'} );
     print &ui_hidden( "parent", $parent );
+    print ui_hidden('pool_guid',$guid);
 
     print &ui_table_start( $text{'newfs_zfs_header'}, 'width=100%', 2 );
     print &ui_table_row( $text{'newfs_zfs_name'},
@@ -303,6 +321,7 @@ if ($zdev) {
     print &ui_hidden( "slice",  $in{'slice'} );
     print &ui_hidden( "part",   $in{'part'} );
     print &ui_hidden( "parent", $parent );
+    print ui_hidden('pool_guid',$guid);
     print &ui_table_start( $text{'newfs_zvol_header'}, 'width=100%', 2 );
     print &ui_table_row( $text{'newfs_zvol_name'},
         html_escape($parent) . "/" . &ui_textbox( "zvol", undef, 24 ) );
@@ -456,19 +475,23 @@ EOF
 }
 
 # Default: UFS newfs form
-&ui_print_header( $object->{'desc'}, $text{'newfs_title'}, "" );
+require_disk_access('partitions');
+my $type_error = ufs_target_error($disk, $object);
+error($type_error) if $type_error;
+my $inner = $in{'part'} ne '' ? $object : undef;
+my $guard = partition_write_error($disk, $slice, $inner);
+error($guard) if $guard;
+error($text{'write_busy'}) if !$inner && $slice->{'scheme'};
+my $title = (filesystem_signature($object->{device}) // '') eq 'ufs'
+    ? $text{ufs_reformat} : $text{part_newfs};
+&ui_print_header( $object->{'desc'}, $title, "" );
+print ui_alert_box($text{'backup_destructive'}, 'warning'), table_backup_offer($disk);
 
-my $confirm_msg = $text{'confirm_overwrite'}
-  || 'You will destroy/overwrite existing data structures. Continue?';
-my $confirm_js = $confirm_msg;
-$confirm_js =~ s/\\/\\\\/g;
-$confirm_js =~ s/'/\\'/g;
-$confirm_js =~ s/\r?\n/\\n/g;
-print &ui_form_start( "newfs.cgi", "post", undef,
-    "onsubmit=\"return confirm('$confirm_js')\"" );
+print &ui_form_start( "newfs.cgi", "post" );
 print &ui_hidden( "device", $in{'device'} );
 print &ui_hidden( "slice",  $in{'slice'} );
-print &ui_hidden( "part",   $in{'part'} );
+print &ui_hidden( "part",   $in{'part'} ) if $inner;
+print ui_hidden('identity', partition_identity($slice, $inner));
 print &ui_table_start( $text{'newfs_header'}, undef, 2 );
 
 print &ui_table_row( $text{'part_device'}, "<tt>$object->{'device'}</tt>" );
@@ -478,11 +501,11 @@ print &ui_table_row( $text{'newfs_free'},
 
 print &ui_table_row( $text{'newfs_trim'}, &ui_yesno_radio( "trim", 0 ) );
 
-print &ui_table_row( $text{'newfs_label'},
-    &ui_opt_textbox( "label", undef, 20, $text{'newfs_none'} ) );
+print &ui_table_row( $text{'newfs_label'}, label_input('UFS') );
 
 print &ui_table_end();
-print &ui_form_end( [ [ undef, $text{'save'} ] ] );
+print '<p>',confirm_device_field($object->{device}),'</p>';
+print danger_controls(ui_form_end([[undef,$title]]));
 
 if ( $in{'part'} ne '' ) {
     &ui_print_footer(

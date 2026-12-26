@@ -7,6 +7,7 @@ no warnings 'uninitialized';
 require './bsdfdisk-lib.pl';
 our ( %in, %text, $module_name );
 &ReadParse();
+local $ENV{LC_ALL} = 'C';
 
 # Validate device param
 $in{'device'} =~ /^[a-zA-Z0-9_\/.-]+$/
@@ -25,8 +26,8 @@ my $dev_html = &html_escape($device);
 &ui_print_header( $dev_html, $text{'disk_smart'} || 'SMART Status', "" );
 
 print "<div class='panel panel-default'>\n";
-print "<div class='panel-heading'><h3 class='panel-title'>SMART status for "
-  . "<tt>$dev_html</tt></h3></div>\n";
+print "<div class='panel-heading'><h3 class='panel-title'>"
+  . text('disk_smart_for', "<tt>$dev_html</tt>") . "</h3></div>\n";
 print "<div class='panel-body'>\n";
 
 sub _smartctl_needs_type {
@@ -95,7 +96,7 @@ if ( _smartctl_needs_type($out) || _smartctl_no_smart($out) ) {
         $out      = $best_out;
         $used_cmd = $best_cmd;
         if ( _smartctl_no_smart($out) ) {
-            $note = "SMART may not be supported by this USB device or bridge.";
+            $note = $text{'disk_smart_usb'};
         }
     }
 }
@@ -103,6 +104,7 @@ if ( _smartctl_needs_type($out) || _smartctl_no_smart($out) ) {
 if ($note) {
     print "<div class='alert alert-warning'>$note</div>\n";
 }
+print smart_summary($out, _smartctl_no_smart($out) || _smartctl_needs_type($out));
 print "<pre>" . &html_escape("Command: $used_cmd\n\n$out") . "</pre>\n";
 print "</div></div>\n";
 
